@@ -1,6 +1,6 @@
 ---
 name: bu-ai-pao-bu
-description: 不爱跑步 — 校园跑小程序「爱跑步Run / 爱体育」全自动打卡。当需要完成校园跑里程/次数、批量生成跑步记录、绕过小程序上报加密、或分析 aitiyuplus.cn 后端协议时使用。含 finishRun 双层加密还原、直写记录通路，以及反侦察清单（字段完整性 / 数值自洽 / 轨迹真实度）。
+description: 不爱跑步 — 校园跑小程序「爱跑步Run / 爱体育」全自动打卡。当需要完成校园跑里程/次数、批量生成跑步记录、绕过小程序上报加密、或分析 aitiyuplus.cn 后端协议时使用。含 finishRun 双层加密还原、profit 读接口，以及反侦察清单（字段完整性 / 数值自洽 / 轨迹真实度）。
 version: 1.1.0
 tags: [校园跑, 逆向, 自动化, ruoyi, aes-rsa, 微信小程序, 反侦察]
 ---
@@ -156,32 +156,23 @@ POST /system/runningCycle/finishRun
 
 代码里保留了兜底分支：只有最近的采样点离打卡点 **超过 12 米**时才替换成精确坐标。用当前几何参数（`CENTER=(36.117972,120.478233)`、`A=76m`、`B=42m`）时这个分支永远不会触发 —— 它是给换场地预留的保险。
 
-## 三、现在只剩一条通路（2026-11-22 变更）
+## 三、只有一条通路：finishRun
 
-> **2026-11-22 实测：后端把 `/business/runningRecord/*`、`/business/runningTrajectory/*` 整组收回权限，方案 B 已失效。**
-> 调用这些接口一律返回 `{"code":403,"msg":"没有访问权限，请联系管理员授权"}`；连非法 JSON 都返回 403，说明请求在过滤器层就被拒，根本没解析 body。
+> **2026-11-22 后端整改：`/business/runningRecord/*` 与 `/business/runningTrajectory/*` 整组收回权限，一律返回 `{"code":403,"msg":"没有访问权限，请联系管理员授权"}`。**
+> 连非法 JSON 都返回 403，说明请求在过滤器层就被拒，body 根本没解析。同一批探测里 `/business/userVip/*`、`/business/userSupplementRecord/*`、`/business/physicalScores/*`、`/business/fitnessData/*`、`/system/runRecords/*` 也全 403；`selectRecordList` 没有权限注解但执行报 500，7 组参数都拿不到数据。
 >
-> 同一批探测里 `/business/userVip/*`、`/business/userSupplementRecord/*`、`/business/physicalScores/*`、`/business/fitnessData/*`、`/system/runRecords/*` 也全 403。`selectRecordList` 是例外（没有权限注解），但执行报 500，7 组参数都拿不到数据。
+> **原来的「方案 B 直写 `runningRecord` 补历史」已从仓库彻底删除**，连同 `direct_batch.py` 和 `repair.py` 两个脚本。原因见 README 末尾。
 
-| | 方案 A `finishRun` | 方案 B `POST /business/runningRecord` |
-|---|---|---|
-| 状态 | **可用，且是唯一通道** | **403，已封** |
-| 本质 | 小程序真实上报协议（RSA+AES 双层加密） | 管理端后台接口（明文 JSON） |
-| 日期 | **只能当天** | 任意历史日期（但写不进去） |
-| 打卡明细 `punch_record` | 自动写入 | 永远为空（接口已不可达） |
-| 管理端留痕 | 与真机无差别 | — |
+| | `finishRun` |
+|---|---|
+| 本质 | 小程序真实上报协议（RSA+AES 双层加密） |
+| 日期 | **只能当天** |
+| 打卡明细 `punch_record` | 自动写入 |
+| 管理端留痕 | 与真机无差别 |
 
-**结论：**
+**只有一条路：每天打当天的一次。落下的日期补不回来。**
 
-- 能打卡的只有 `finishRun`，而且只能打当天。
-- 落下的日期补不回来。
-- 想凑次数只能每天真打，一天一条。
-
-`direct_batch.py` / `repair.py` 留在仓库里，但写口已死；两个脚本撞到 403 会立即中止，不会把几十个日期挨个刷一遍。
-
-> 下面方案 B 的协议细节保留，因为它是 11-22 之前的真实实现，也是理解 `running_record` / `running_trajectory` 表结构的材料。**不要再用它。**
-
-### 方案 A：`finishRun` 真实协议（推荐日常用）
+### 用法
 
 ```bash
 python scripts/batch.py --count 1
@@ -191,47 +182,12 @@ python scripts/batch.py --count 1 --flow ..\cap\flows.mitm   # 直接从抓包�
 ```
 
 - 走完整 RSA+AES 加密，字节层面和真机请求无差别
-- **服务端限制「跑步时间只能是当天」**（传昨天会返回 `{"code":500,"msg":"参数u异常"}`，注意 `u` 是源码笔误；`runningHistory` 前后 total 都是 37，没有落库）
+- **服务端限制「跑步时间只能是当天」**（传昨天会返回 `{"code":500,"msg":"参数u异常"}`，`u` 是源码笔误；`runningHistory` 前后 total 都是 37，没有落库）
 - 同一天第二次 → `status=REPEAT_ENABLE`，不计入有效次数
 - 所以：**每天跑一次，是这套系统设计的正常节奏**
 - `--count` 只能是 1（代码里直接拒绝 >1）；脚本提交前会查 `/system/profit/runningHistory`，今天已有 `ENABLE` 记录就中止，不会发请求
 - 提交成功后会回读 `/system/profit/getRunningInfo`，自检 block 四字段 / `colorList` / `id` / `dt`，不通过会打 `[verify] 异常`
 - 轨迹自 11-22 起存在独立表 `running_trajectory`，回读走 `data.runningTrajectoryVo.coordinates`；老字段 `data.coordinates` 恒为 `null`
-
-### 方案 B：直写记录（补历史）— 2026-11-22 起 403，已失效
-
-> **下面整节已不可执行。** `POST /business/runningRecord` 现在返回 403，`direct_batch.py` 会在第一条就停下。保留原文是为了描述 `running_record` 的字段结构和历史痕迹分析。
-
-```bash
-python scripts/direct_batch.py --count 8 --dry   # 先看会补哪些日期（只读部分仍可用）
-python scripts/direct_batch.py --count 8         # 真写（自动按 --target 收口）
-python scripts/direct_batch.py --target 30       # 女生目标；默认 35 = 本学期男生达标数
-```
-
-`--target` 默认 **35**（2026-2027 第一学期男生；女生传 30）。脚本会先读 `dataAnalysis.validTime`，只补到目标为止；日期从昨天往前挑，`existing_days` 已占用的日期自动跳过。
-
-`POST /business/runningRecord` —— 管理端接口，**明文、无加密、无日期限制**。
-
-**必传字段（缺一个就 500 或写出废数据）：**
-
-| 字段 | 来源 | 不传的后果 |
-|---|---|---|
-| `openId` | JWT | `500 微信唯一用户标识不能为空` |
-| `userId` / `deptId` / `stuNo` | JWT | 归属错误 |
-| `semesterId` / `semesterName` | `/system/semester/list` | 静默归到错误学期，次数对不上 |
-| `status` | 固定 `"ENABLE"` | 不传则该条不计入有效次数 |
-| `insertType` | 固定 `"auto"` | 写 `manual` = 自曝（见下方风险 2） |
-| `coordinates` | 轨迹 block | Bo 标为必填；**一次写全，不要留空串** |
-| `lc` `sd` `js` `startTime` `endTime` `stepNumber` | 构造 | 同方案 A |
-
-`recordId` 在 schema 里标了 required，但新增接口的校验分组不含它，**不要传**。
-
-**轨迹必须在一次请求里写完**：`coordinates` 直接放 `[block]` 的 JSON 字符串（和方案 A 完全同构），服务端自己落 `running_trajectory`。**不要先写空串再单独 `PUT /business/runningTrajectory` 补** —— 多一次请求、多一次暴露，而且空串期间谁点开都是「无法查询到轨迹信息」。
-
-**风险（两条，第二条更严重）：**
-
-1. `createTime` 全部落在同一时刻 —— 但实测单条查询与管理端列表**都不返回 `createTime`**，这条痕迹 API 层面看不见
-2. **`insertType` 必须写 `auto`，绝不要写 `manual`** —— 管理端列表 `/business/runningRecord/list` 的返回字段里**直接带 `insertType`**，正常学生跑步永远是 `auto`，`manual` 是管理员后台补录的标记。写 `manual` 等于在自己那一行插个旗子
 
 ### 验证
 
@@ -334,7 +290,7 @@ PUT /business/runningTrajectory
 2. mitmproxy 抓包，从请求头取 `Authorization: Bearer <JWT>`
 3. JWT payload 里就有 `userId / stuNo / deptId / openId / tenantId`
 
-**脚本不硬编码账号**：四个脚本都会从 JWT 自动解析 `userId / deptId / openId / stuNo`，换人换号只要换 token；也都支持 `--flow <抓包文件>` 直接取 token。
+**脚本不硬编码账号**：两个脚本都会从 JWT 自动解析 `userId / deptId / openId / stuNo`，换人换号只要换 token；也都支持 `--flow <抓包文件>` 直接取 token。
 
 ```powershell
 $env:AITIYU_TOKEN = "<JWT>"
@@ -387,8 +343,6 @@ token 查找顺序：环境变量 `AITIYU_TOKEN` → `--token` 参数 → `--flo
 | `coordinates` 里的 `colorList` | **接受，正常入库** | 点开是一片蓝色，画不出线 |
 | `coordinates` 里的 `arrowLine` / `width` | 接受 | 同上 |
 | `punches` 全部 `active:false` | 601 参数不满足 | 打卡次数 0 |
-| `openId`（方案 B） | 500 明确报错 | — |
-| `semesterId`（方案 B） | 接受 | 归到错误学期，次数对不上 |
 
 **结论：每次改完构造逻辑，必须用 `getRunningInfo` + `runningHistory` 回读一遍，把服务端实际存下来的东西和真机记录逐字段对齐。不要只看 `code:200`。**
 
@@ -464,9 +418,9 @@ token 查找顺序：环境变量 `AITIYU_TOKEN` → `--token` 参数 → `--flo
 
 | 规则 | 说明 |
 |---|---|
-| **只能当天** | `startTime` 不是今天 → `500 跑步时间只能是当天`。只有方案 B 能补历史 |
+| **只能当天** | `startTime` 不是今天 → `{"code":500,"msg":"参数u异常"}`，记录数不变、没有落库。没有补历史的手段 |
 | **一天一次，这是硬规则** | 同天第二条 → `status=REPEAT_ENABLE`，不计入 `validTime` |
-| **一天内如果要多打卡，走补录通道** | **不要用 `finishRun` 重复提交不同参数来凑次数** —— 同一天会出现多条 `startTime` 相同或相近的跑步记录，且第二条开始全被标 `REPEAT_ENABLE`，痕迹明显。要补就一次性走方案 B 直写，且写不同日期 |
+| **一天只能一条** | **不要用 `finishRun` 重复提交不同参数来凑次数** —— 同一天会出现多条 `startTime` 相近的跑步记录，第二条起全是 `REPEAT_ENABLE`，痕迹明显，而且补历史的路已经封了 |
 | **禁止日期冲突** | 一条记录 = 一天。同一天不能出现两条 ENABLE 的跑步记录。构造前必须先查 `runningHistory` 把已有日期列出来，跳过去 |
 | 起始时刻 | **倒推自提交时刻**：`startTime = now − 本次时长`，`endTime ≈ now`。13:13 提交就显示 13:00 起跑、13:13 结束，时间戳与操作时刻不脱节；自然落在 6:00~22:00，不会出现凌晨 3 点跑步 |
 | 秒数 | **不要整分整秒**。真机是 `12:53:23`、`09:50:02`，全 0 秒太假 |
@@ -478,7 +432,7 @@ import json
 from batch import get
 j = json.loads(get("/system/profit/runningHistory?pageNum=1&pageSize=100&orderByColumn=startTime&isAsc=desc"))
 used = {}
-for r in j.get("rows") or []:
+for r in (j.get("data") or {}).get("records") or []:
     d = (r.get("startTime") or "")[:10]
     used.setdefault(d, []).append((r.get("status"), r.get("lc")))
 for d in sorted(used, reverse=True)[:20]:
@@ -491,14 +445,14 @@ for d in sorted(used, reverse=True)[:20]:
 
 | 数据 | API 可见性 | 能不能补 |
 |---|---|---|
-| `runningRecord` 主表 | 管理端 list 返回 27 字段（含 `insertType`、`stepNumber`、`sd`） | ✅ `PUT /business/runningRecord`，26 字段全可写 |
+| `runningRecord` 主表 | `runningHistory` 可读（含 `insertType`、`stepNumber`、`sd`） | `PUT /business/runningRecord` 已 403，改不了 |
 | `createTime` / `updateTime` | **单条查询与管理端列表都返回 `None`** | 改记录不留 API 可见痕迹 |
 | `runningTrajectory` 轨迹 | `getRunningInfo` 返回 `data.runningTrajectoryVo.coordinates` | `PUT /business/runningTrajectory` 已 403 |
 | `punchRecord` 打卡明细 | `/system/punchRecord/list?recordId=xxx` 可查 | ❌ **只有 GET / DELETE，没有 POST/PUT，补不了** |
 
-**最后一行是硬边界**：方案 B 直写的记录，打卡明细永远是空数组。这意味着走方案 B 的记录，**"跑步打卡记录"页面点开是空的**，这是补不回来的。
+**最后一条是硬边界**：`punchRecord` 只有 GET / DELETE，没有 POST / PUT。任何人都补不了打卡明细——包括管理员后台。所以记录一旦写歪，那个「跑步打卡记录」页面就是空的，只能删了重打。**
 
-**所以：方案 B 只在真的需要补历史时用，且必须接受这个永久缺陷。日常只走方案 A。**
+好在现在只剩 `finishRun`，它的打卡明细由服务端自动写，根本不存在这个风险。
 
 ### 操作日志：比字段痕迹更高一级
 
