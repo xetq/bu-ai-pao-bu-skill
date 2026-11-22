@@ -288,7 +288,7 @@ GET /system/profit/runningDistanceRank    里程榜
 GET /system/punchRecord/list              打卡明细全表（372 万条，无数据权限过滤）
 GET /system/regular/list                  本学期规则
 GET /system/punchStore/list               打卡点 67 个
-GET /system/runningCycle/startRun         开始跑步（明文，不写库）
+POST /system/runningCycle/startRun        开始跑步（明文 body，不写库）
 GET /system/runningCycle/answerHistory    答题记录
 POST /system/runningCycle/finishRun       提交记录（需 encrypt-key）
 ```

@@ -46,12 +46,12 @@
 | `GET /system/profit/dataAnalysis` | 有效次数 / 总里程 / 排名 | 不需要登录也能拿到空模板 |
 | `GET /system/profit/runningHistory` | 记录列表（分页） | 需要登录 |
 | `GET /system/profit/getRunningInfo?recordId=` | 单条详情 + 完整轨迹 | **不需要登录**，见下 |
-| `GET /system/profit/curveGraph` | 每日里程曲线 | — |
+| `GET /system/profit/curveGraph` | 每日里程曲线 | 匿名可读 |
 | `GET /system/profit/runningDistanceRank` | 里程排行榜 | — |
 | `GET /system/regular/list` | 本学期规则 | — |
 | `GET /system/punchStore/list` | 打卡点（67 个） | — |
 | `GET /system/punchRecord/list` | 打卡明细全表 | 无数据权限过滤 |
-| `GET /system/runningCycle/startRun` | 开始跑步 | 明文 body，不写库 |
+| `POST /system/runningCycle/startRun` | 开始跑步 | 明文 body `{longitude,latitude}`，不写库 |
 | `GET /system/runningCycle/answerHistory` | 答题记录 | — |
 | `GET /system/user/getInfo` | 用户信息 | 返回加密串 |
 | `GET /encrypt/getPrivateKey?code=` | 微信 code 换 session | 与 RSA 公钥无关 |
