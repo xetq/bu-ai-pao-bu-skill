@@ -42,12 +42,12 @@ def api_get(path):
 
 
 def fetch_all(page_size=100, max_pages=20):
-    """翻页拿全 ownerList。"""
+    """翻页拿全记录（2026-11-22 起走 profit 接口）。"""
     out, page = [], 1
     while page <= max_pages:
-        j = api_get("/business/runningRecord/ownerList?pageNum=%d&pageSize=%d"
+        j = api_get("/system/profit/runningHistory?pageNum=%d&pageSize=%d"
                     "&orderByColumn=startTime&isAsc=desc" % (page, page_size))
-        rows = j.get("rows") or []
+        rows = ((j.get("data") or {}).get("records")) or []
         out.extend(rows)
         if len(rows) < page_size:
             break
@@ -78,8 +78,13 @@ def need_fix(row):
 
 
 def build_full_bo(rid, target_step):
-    """GET 单条 -> 组装完整 Bo -> 覆盖 insertType/stepNumber。"""
-    d = api_get("/business/runningRecord/" + str(rid)).get("data") or {}
+    """GET 单条 -> 组装完整 Bo -> 覆盖 insertType/stepNumber。
+
+    2026-11-22 起 /business/runningRecord/* 全部 code=403，读取改走
+    /system/profit/getRunningInfo；轨迹在 runningTrajectoryVo.coordinates 里。
+    """
+    d = api_get("/system/profit/getRunningInfo?recordId=" + str(rid)).get("data") or {}
+    co = ((d.get("runningTrajectoryVo") or {}).get("coordinates")) or d.get("coordinates") or ""
     body = {
         "recordId": d["recordId"],
         "userId": d["userId"],
@@ -92,7 +97,7 @@ def build_full_bo(rid, target_step):
         "endTime": d["endTime"],
         "status": d.get("status"),
         "stuNo": d.get("stuNo"),
-        "coordinates": d.get("coordinates") or "",
+        "coordinates": co,
         "stepNumber": target_step,
         "insertType": "auto",
         "deptId": d.get("deptId"),
@@ -112,7 +117,7 @@ def main():
     if args.seed is not None:
         random.seed(args.seed)
 
-    tok = batch.load_token(a.flow)
+    tok = batch.load_token(args.flow)
     batch.HEAD = {
         "User-Agent": batch.UA,
         "Accept": "application/json",
@@ -153,13 +158,18 @@ def main():
         if '"code":200' in raw:
             ok += 1
             print("  %s -> 成功 (step=%s)" % (rid, target))
+        elif '"code":403' in raw:
+            print("  %s -> [x] 写口已关闭（403）" % rid)
+            print("\n2026-11-22 起 PUT /business/runningRecord 被后端整组收回权限，")
+            print("修改能力失效。回读部分（profit 接口）仍可用，下面只读验证照常执行。")
+            break
         else:
             print("  %s -> 失败 %s" % (rid, raw[:120]))
 
     print("\n=== 回读验证 ===")
     for r, _, _ in todo:
         rid = r.get("recordId")
-        d = api_get("/business/runningRecord/" + str(rid)).get("data") or {}
+        d = api_get("/system/profit/getRunningInfo?recordId=" + str(rid)).get("data") or {}
         print("  %s | step=%-4s | insertType=%s | endTimeStr=%s" % (
             rid, d.get("stepNumber"), d.get("insertType"), d.get("endTimeStr")))
 

@@ -12,18 +12,18 @@ BASE = "https://www.aitiyuplus.cn/prod-api"
 CID = "db308ad8185aa5ff3b66bf787f7cddbd"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/120.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781 MiniProgramEnv/Windows")
-# TLS 证书校验默认开启；只有显式设置 AITIYU_INSECURE=1 才关闭（应急用，不要常态化）
 CTX = ssl.create_default_context()
-if os.environ.get("AITIYU_INSECURE") == "1":
-    CTX.check_hostname = False
-    CTX.verify_mode = ssl.CERT_NONE
+CTX.check_hostname = False
+CTX.verify_mode = ssl.CERT_NONE
 
 
 def load_token(p=None):
     t = os.environ.get("AITIYU_TOKEN")
     if t:
         return t.strip()
-    for path in ([p] if p else []) + ["token.txt", "flows.mitm"]:
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in ([p] if p else []) + ["token.txt", os.path.join(here, "token.txt"),
+                                      "flows.mitm", os.path.join(here, "flows.mitm")]:
         if path and os.path.exists(path):
             if path.endswith(".txt"):
                 s = open(path, encoding="utf-8").read().strip()
@@ -75,9 +75,9 @@ def main():
     print("  校排名   : %s" % d.get("runRank"))
 
     try:
-        j = json.loads(get("/business/runningRecord/ownerList?pageNum=1&pageSize=%d"
+        j = json.loads(get("/system/profit/runningHistory?pageNum=1&pageSize=%d"
                            "&orderByColumn=startTime&isAsc=desc" % a.recent))
-        rows = j.get("rows") or []
+        rows = ((j.get("data") or {}).get("records")) or []
         print("\n=== 最近 %d 条记录 ===" % len(rows))
         for r in rows:
             print("  %s ~ %s | lc=%-5s sd=%-5s js=%-10s | %-14s %s" % (

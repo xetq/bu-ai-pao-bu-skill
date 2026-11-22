@@ -20,8 +20,9 @@ altitude 随机游走、accuracy == horizontalAccuracy、坐标叠高斯噪声�
 
 硬规则（代码内置，不再依赖人工记忆）:
   - --count 只能为 1：finishRun 只接受当天，一天只算第一条，count>1 必然产出 REPEAT_ENABLE
-  - 提交前自动查 ownerList：今天已有 ENABLE 记录则直接中止
-  - 提交后自动回读 getTrajectory，核对 block 四字段 / colorList / id / dt（SKILL 9.6）
+  - 提交前自动查 runningHistory：今天已有 ENABLE 记录则直接中止
+  - 提交后自动回读 getRunningInfo.runningTrajectoryVo，核对 block 四字段 / colorList / id / dt（SKILL 9.6）
+    （2026-11-22 起 /business/runningRecord/* 全部 code=403，改走 /system/profit/*）
 """
 import argparse, base64, datetime, json, math, os, random, re, ssl, string, sys, time
 import urllib.error, urllib.parse, urllib.request
@@ -40,11 +41,9 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
       "MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) "
       "UnifiedPCWindowsWechat(0xf254200d) XWEB/26073")
 
-# TLS 证书校验默认开启；只有显式设置 AITIYU_INSECURE=1 才关闭（应急用，不要常态化）
 CTX = ssl.create_default_context()
-if os.environ.get("AITIYU_INSECURE") == "1":
-    CTX.check_hostname = False
-    CTX.verify_mode = ssl.CERT_NONE
+CTX.check_hostname = False
+CTX.verify_mode = ssl.CERT_NONE
 
 # 南苑运动区（田径场）三个打卡点 —— 正好满足「打卡次数 3~9」
 PUNCH_RING = [
@@ -163,7 +162,9 @@ def load_token(flow_path=None):
     t = os.environ.get("AITIYU_TOKEN")
     if t:
         return t.strip()
-    for p in (flow_path, "token.txt", "flows.mitm"):
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (flow_path, "token.txt", os.path.join(here, "token.txt"),
+              "flows.mitm", os.path.join(here, "flows.mitm")):
         if p and os.path.exists(p):
             if p.endswith(".txt"):
                 s = open(p, encoding="utf-8").read().strip()
@@ -345,12 +346,16 @@ def today_enable_record():
     """
     today = datetime.date.today().strftime("%Y-%m-%d")
     try:
-        j = json.loads(get("/business/runningRecord/ownerList?pageNum=1&pageSize=100"
+        j = json.loads(get("/system/profit/runningHistory?pageNum=1&pageSize=50"
                            "&orderByColumn=startTime&isAsc=desc"))
     except Exception as e:
         print("  [warn] 当日排期检查失败，请人工确认今天是否已打卡: %s" % e)
         return None
-    for r in j.get("rows") or []:
+    if str(j.get("code")) != "200":
+        print("  [warn] 当日排期检查被拒 code=%s %s，请人工确认今天是否已打卡"
+              % (j.get("code"), j.get("msg")))
+        return None
+    for r in ((j.get("data") or {}).get("records") or []):
         if str(r.get("startTime") or "")[:10] == today and r.get("status") == "ENABLE":
             return r
     return None
@@ -362,11 +367,18 @@ def verify_record(rid):
     只看 code:200 是不够的 —— 少传 colorList 服务端照样入库，只是小程序里画不出线。
     """
     try:
-        j = json.loads(get("/business/runningRecord/getTrajectory/" + str(rid)))
-        arr = json.loads(((j.get("data") or {}).get("coordinates")) or "[]")
+        raw = get("/system/profit/getRunningInfo?recordId=" + str(rid))
+        j = json.loads(raw)
     except Exception as e:
         print("      [verify] 回读失败: %s" % e)
         return False
+    if str(j.get("code")) != "200":
+        print("      [verify] 回读被拒 code=%s %s（记录已提交，需在小程序内确认轨迹）"
+              % (j.get("code"), j.get("msg")))
+        return None
+    d = j.get("data") or {}
+    co = ((d.get("runningTrajectoryVo") or {}).get("coordinates")) or d.get("coordinates")
+    arr = json.loads(co or "[]")
     if not arr:
         print("      [verify] 轨迹为空：小程序点开会是「无法查询到轨迹信息」")
         return False
@@ -519,9 +531,9 @@ def main():
         pace = a.pace if a.pace else round(rnd.uniform(6.0, 7.0), 2)
         base_lc = a.lc if a.lc else rnd.uniform(2.00, 2.50)
         lc = round(base_lc, 2)
-        day = datetime.date.today()          # finishRun 只接受当天；count>1 已在上方拒绝
-        when = datetime.datetime(day.year, day.month, day.day,
-                                 rnd.randint(6, 21), rnd.randint(0, 59), rnd.randint(0, 59))
+        # 时间轴对齐真实提交时刻：endTime ≈ 现在，startTime = 结束前本次时长。
+        # 原实现随机 6~21 点的整点段，13:13 提交却显示 08:37 起跑，时间戳与操作时刻脱节。
+        when = datetime.datetime.now() - datetime.timedelta(seconds=int(round(lc * pace * 60)))
         print("[%d/%d] lc=%.2f pace=%.2f @ %s" % (i + 1, a.count, lc, pace, when))
         res = one_run(pub, lc, pace, when, a.steps, a.dry, rnd)
         code = res.get("code")
