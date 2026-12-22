@@ -112,37 +112,11 @@ GET https://www.aitiyuplus.cn/prod-api/system/profit/getRunningInfo?recordId=<�
 
 token 是这套东西唯一的凭证，它决定了「你是谁」。**每个人必须用自己的。**
 
-### 方法 A：PC 微信 + mitmproxy（唯一可行）
+### 方法 A：读 PC 微信的进程内存(稳定且高效)
 
-手机端抓不到。微信小程序用的是 xweb/RadiumWMPF 内核，**不认用户安装的 CA 证书**，装完也是 `tls alert certificate unknown`；没有 root 就进不了系统信任区。PC 微信反而老老实实走系统代理、读系统 CA 库，所以这条路走得通。
+1. 在你的 PC 上打开爱跑步小程序,登陆自己的账号
+2. 让你的Agent去读微信的进程内存,获取token
 
-1. 电脑装 mitmproxy：`pip install mitmproxy`
-2. 把 CA 装进当前用户的根证书区（只需一次）：
-   ```powershell
-   certutil -addstore -user -f Root "$env:USERPROFILE\.mitmproxy\mitmproxy-ca-cert.cer"
-   ```
-3. 起抓包，把所有流量转发到你现有的代理（有梯子就加 `--mode`，没有就省掉）：
-   ```powershell
-   mitmdump -p 8888 --mode upstream:http://127.0.0.1:7897 -w flows.mitm
-   ```
-4. 系统代理改成 `127.0.0.1:8888`
-5. **PC 微信**里打开「爱跑步 Run」小程序，进跑步页晃几下
-6. 抓完按 `Ctrl+C`，系统代理改回去
-
-### 从抓包文件里取 token
-
-打开 `flows.mitm`，找任意一条发往 `www.aitiyuplus.cn` 的请求，请求头里有两行：
-
-```
-Authorization: Bearer <你的 JWT，很长，531 字符>
-token: <你的 JWT，很长，531 字符>
-```
-
-**两个值一样，`Bearer ` 后面那一长串就是 token**（实测 531 个字符）。
-
-把它存成脚本同目录的 `token.txt`（一行，不要带引号和换行）。
-
-不想落盘也行：两个脚本都支持 `--flow <抓包文件>`，直接从 `flows.mitm` 里提 `Authorization: Bearer`，优先级高于 `token.txt`。
 
 ### token 会过期，而且很快
 
@@ -341,12 +315,7 @@ Server TLS handshake failed / connection closed
 2. **它本来就是痕迹最重的一条路。** 写出来的记录打卡明细恒为空、`endTimeStr` 恒为空、`createTime` 全部同一秒，这些在管理端列表里直接可见。日常打卡没有任何理由用它。
 3. **留着会误导。** 一个已经失效的"补历史"入口挂在文档里，等于教人踩坑。与其保留一段死代码加一句"已失效"，不如整体删掉，把「只有 `finishRun`、只能当天」讲清楚。
 
-需要复盘旧协议的话，git 历史里还在：
 
-```bash
-git log --all --oneline -- scripts/direct_batch.py scripts/repair.py
-git show <commit>:scripts/direct_batch.py
-```
 
 **这是学习产物，仅供学习。**
 **当体育变为数值与判定，那么必然催生没有硝烟的博弈。**
